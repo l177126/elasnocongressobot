@@ -108,3 +108,21 @@ o `crawl_*.log` fica vazio.
 - `scrapy crawl camara` e `scrapy crawl senado` com os comandos oficiais: ambos `EXIT=0`,
   `finish_reason: finished` (~9 s e ~16 s). Câmara: 1 item; Senado: 0 itens (ontem foi domingo).
 - O usuário do host consegue editar os arquivos em `logs/` e `src/`.
+
+## Passo 5 — Modificação de teste: remover temas repetidos
+
+- **Problema observado no passo 4:** a coluna `temas` do CSV repetia termos
+  (Câmara: `assédio, exploração sexual, assédio, sexual, criança`; Senado: `Criança, criança`).
+  Causa: `assert_theme` (em `src/elasnocongresso/spiders/theme_assert.py`) devolvia todas as
+  ocorrências encontradas pela regex, inclusive repetidas e com maiúsculas diferentes.
+- **Mudança (2 linhas):** remover repetidos sem diferenciar maiúsculas/minúsculas, mantendo a ordem:
+  `temas = list(dict.fromkeys(match.lower() for match in matches))`.
+  Os temas passam a sair sempre em minúsculas. A coluna `temas` só é lida por nome em `df_config.py`,
+  então nada mais no código depende do formato antigo.
+- Relacionada à issue #52 do projeto ("Corrigir inconsistências na classificação temática").
+- **Resultado:**
+  - Câmara, PL 2076/2026: `assédio, exploração sexual, assédio, sexual, criança` →
+    `assédio, exploração sexual, sexual, criança`.
+  - Senado (09/10), PL 2770/2025: `Criança, criança` → `criança`.
+  - CSV de antes guardado em `dados/camara_antes_modificacao.csv` (ignorado pelo git) para o vídeo.
+- **Reverter:** `git revert <commit>` ou `git checkout master -- src/elasnocongresso/spiders/theme_assert.py`.
