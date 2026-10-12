@@ -23,4 +23,6 @@ def assert_theme(input_obj):
     pattern2 = re.compile(r'(?=.*\bmulher\b).*\b(COTAS|TRABALHO|RAÇA|PARTICIPAÇÃO POLÍTICA|RACIAL|POLÍTICA|RACISMO|RELIGIÃO|EDUCAÇÃO RELIGIOSA|DEUS)\b', re.IGNORECASE)
 
     matches = pattern1.findall(input_string) + pattern2.findall(input_string)
-    return {"row_relevant": len(matches) > 0, "temas": matches}
+    # Remove repeated themes (case-insensitive), keeping the order they appeared
+    temas = list(dict.fromkeys(match.lower() for match in matches))
+    return {"row_relevant": len(temas) > 0, "temas": temas}
