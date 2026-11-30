@@ -189,3 +189,20 @@ def test_missing_daily_file_stops_before_any_write(folder, sheets):
 
     assert snapshot(folder) == before
     assert [sheet.cleared for sheet in sheets.values()] == [0, 0]
+
+
+def test_failing_sheet_does_not_lose_the_other_house_history(folder, sheets):
+    for casa in sheets:
+        write(f"{casa}.csv", (1, "a"))
+        write(f"{casa}_{TODAY}.csv", (2, "b"))
+
+    def unavailable():
+        raise ConnectionError("Google Sheets unavailable")
+
+    sheets["camara"].clear = unavailable
+
+    with pytest.raises(ConnectionError):
+        sync_spreadsheets.sync_houses(sheets, TODAY)
+
+    for casa in sheets:
+        assert list(read(f"{casa}.csv")["id"]) == [2, 1]

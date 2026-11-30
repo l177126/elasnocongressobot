@@ -89,19 +89,21 @@ def sync_houses(sheets, current_date):
         for dataset in sheets
     }
 
-    for dataset, sheet in sheets.items():
-        history, changed = prepared[dataset]
-        history_file = f"{dataset}.csv"
-
+    # Save every history before calling Google, so that an API error does not
+    # leave one house's rows of the day out of its history
+    for dataset, (history, changed) in prepared.items():
         if changed:
-            history.to_csv(history_file, index=False)
+            history.to_csv(f"{dataset}.csv", index=False)
+
+    for dataset, sheet in sheets.items():
+        history, _ = prepared[dataset]
 
         # Never clear a sheet when there are no rows to put back
         if history is None or history.empty:
             logger.warning(f"{dataset}: no rows to publish. The sheet was not changed.")
             continue
 
-        update_sheet(sheet, history_file, CANONICAL_COLUMNS)
+        update_sheet(sheet, f"{dataset}.csv", CANONICAL_COLUMNS)
 
 
 if __name__ == "__main__":
