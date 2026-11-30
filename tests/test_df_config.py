@@ -49,5 +49,5 @@ def test_no_old_name_is_also_a_canonical_name():
     assert not old & set(df_config.CANONICAL_COLUMNS)
 
 
-def test_old_column_lists_are_still_available():
-    assert set(df_config.COLUMNS) == {"camara", "senado"}
+def test_old_column_lists_are_gone():
+    assert not hasattr(df_config, "COLUMNS")
