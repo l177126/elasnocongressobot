@@ -4,6 +4,7 @@ from scrapy.exporters import CsvItemExporter
 import redis
 from datetime import datetime, timedelta
 from .theme_assert import assert_theme
+from df_config import CANONICAL_COLUMNS, to_canonical
 import logging
 
 """
@@ -33,7 +34,7 @@ class SenadoSpider(XMLFeedSpider):
         "Init using Redis for caching and savepoint, and also versioning the output file with the current YMD."
         current_date = datetime.now().strftime("%Y%m%d")
         self.file = open(f"senado_{current_date}.csv", "wb")
-        self.exporter = CsvItemExporter(self.file)
+        self.exporter = CsvItemExporter(self.file, fields_to_export=CANONICAL_COLUMNS)
         self.exporter.start_exporting()
         self.redis = redis.Redis(host="redis", port=6379, db=0)
 
@@ -166,7 +167,7 @@ class SenadoSpider(XMLFeedSpider):
             "//InformeLegislativo/Descricao/text()"
         ).extract_first()
 
-        self.exporter.export_item(item)
+        self.exporter.export_item(to_canonical(item, "senado"))
         return item
 
     def close_spider(self, spider):

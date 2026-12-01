@@ -51,3 +51,38 @@ def test_no_old_name_is_also_a_canonical_name():
 
 def test_old_column_lists_are_gone():
     assert not hasattr(df_config, "COLUMNS")
+
+
+def test_to_canonical_renames_camara_keys():
+    item = {"id": "1", "siglaTipo": "PL", "nomeDoProjeto": "PL 1/2026"}
+
+    assert df_config.to_canonical(item, "camara") == {
+        "id": "1", "sigla_tipo": "PL", "nome_projeto": "PL 1/2026",
+    }
+
+
+def test_to_canonical_renames_senado_keys():
+    item = {"id": "2", "Ementa": "texto", "DataDaTramitação": "2025-05-05"}
+
+    assert df_config.to_canonical(item, "senado") == {
+        "id": "2", "ementa": "texto", "data_tramitacao": "2025-05-05",
+    }
+
+
+def test_to_canonical_keeps_unmapped_keys():
+    item = {"id": "1", "extra": "x"}
+
+    assert df_config.to_canonical(item, "camara") == {"id": "1", "extra": "x"}
+
+
+def test_to_canonical_does_not_mutate_the_input():
+    item = {"id": "1", "Ementa": "texto"}
+
+    df_config.to_canonical(item, "senado")
+
+    assert item == {"id": "1", "Ementa": "texto"}
+
+
+def test_to_canonical_unknown_house_raises():
+    with pytest.raises(KeyError):
+        df_config.to_canonical({}, "assembleia")

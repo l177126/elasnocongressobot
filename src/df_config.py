@@ -70,3 +70,16 @@ RENAME_MAP_SENADO = {
     "AssuntoGeralCod": "assunto_geral_cod",
     "AssuntoGeralDesc": "assunto_geral_desc",
 }
+
+RENAME_MAPS = {"camara": RENAME_MAP_CAMARA, "senado": RENAME_MAP_SENADO}
+
+
+def to_canonical(item, casa):
+    """Rename one scraped item from its source names to the canonical schema.
+
+    Returns a new dict so the caller's item is left untouched. Keys that are
+    not in the house's rename map are kept as they are (validate_columns drops
+    them downstream with a warning, so nothing is silently lost).
+    """
+    rename_map = RENAME_MAPS[casa]
+    return {rename_map.get(key, key): value for key, value in item.items()}
