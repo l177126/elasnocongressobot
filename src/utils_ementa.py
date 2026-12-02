@@ -55,7 +55,7 @@ def process_row_tema(
     """Process a single row for tema classification.
     
     Args:
-        row: DataFrame row containing 'ementa' or 'Ementa' column
+        row: DataFrame row containing the 'ementa' column
         model: Pre-trained classification model
         tokenizer: Tokenizer for the model
         class_mapping: Mapping from class indices to labels
@@ -65,8 +65,7 @@ def process_row_tema(
     Returns:
         Modified row with 'tema_1' and 'tema_2' columns added
     """
-    ementa = row.get('ementa') or row.get('Ementa', '')
-    ementa = ementa.lower()
+    ementa = row.get('ementa', '').lower()
 
     # Rule-based classification
     matching_themes = [
@@ -100,21 +99,27 @@ def process_row_posicao(
     model: PreTrainedModel,
     tokenizer: Any,
     class_mapping: Dict[int, str],
-    device: str
+    device: str,
+    *,
+    lowercase: bool
 ) -> Series:
     """Process a single row for position classification.
     
     Args:
-        row: DataFrame row containing 'ementa' or 'Ementa' column
+        row: DataFrame row containing the 'ementa' column
         model: Pre-trained classification model
         tokenizer: Tokenizer for the model
         class_mapping: Mapping from class indices to labels
         device: Device to run inference on
+        lowercase: Whether to lowercase the text first. The position model is
+            case sensitive, so this changes its results.
     
     Returns:
         Modified row with 'classification' and 'probabilities' columns added
     """
-    ementa = row.get('ementa') or row.get('Ementa', '').lower()
+    ementa = row.get('ementa', '')
+    if lowercase:
+        ementa = ementa.lower()
 
     tokens = tokenizer(ementa, truncation=True, max_length=512, return_tensors="pt")
     tokens = {key: value.to(device) for key, value in tokens.items()}

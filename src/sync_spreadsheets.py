@@ -1,4 +1,3 @@
-import csv
 import gspread
 from oauth2client.service_account import ServiceAccountCredentials
 from datetime import datetime
@@ -9,7 +8,7 @@ from dotenv import load_dotenv
 import logging
 import sys
 from utils_df_validation import validate_columns
-from df_config import COLUMNS
+from df_config import CANONICAL_COLUMNS
 
 """
 Script that syncs the spreadsheet maintained on the Google Drive
@@ -27,59 +26,41 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-def read_csv(file_name):
-    "Read the CSV"
-    with open(file_name, newline="") as f:
-        return list(csv.reader(f))
-
-
-def write_csv(file_name, rows):
-    "Write data to the CSV"
-    with open(file_name, "w", newline="") as f:
-        writer = csv.writer(f)
-        writer.writerows(rows)
-
-
-def update_csv(input_file, existing_file):
+def merge_history(daily_file, history_file, dataset):
     """
-    This function reads the already existing result CSV
-    compares rows with the new output CSV and then removes duplicates
-    and, finally, writes the new result CSV.
+    Work out what one house's history should become, without writing anything.
+
+    The daily rows are added to the history and replace rows with the same id.
+    Both files are validated, so old column names raise a ValueError.
+
+    Returns a tuple (history, changed). history is None when there is neither a
+    history nor new rows, and changed says whether history_file must be written.
     """
-    input_rows = read_csv(input_file)
-    
-    # The input file may be empty
-    if os.path.getsize(input_file) == 0:
-        return
+    daily_df = None
+    if os.path.getsize(daily_file) == 0:
+        # No results leaves an empty file, but so does a spider that failed
+        logger.warning(f"{daily_file} is empty. Check the spider log if results were expected.")
+    else:
+        daily_df = validate_columns(pd.read_csv(daily_file), dataset)
 
-    """"
-    The existing CSV may have not been created yet, so we need to check if it exists.
-    If it doesn't, we just write the input CSV to the existing file.
-    """
-    if not os.path.exists(existing_file):
-        write_csv(existing_file, input_rows)
-        return
+    existing_df = None
+    if os.path.exists(history_file) and os.path.getsize(history_file) > 0:
+        existing_df = validate_columns(pd.read_csv(history_file), dataset)
 
-    input_df = pd.read_csv(input_file)
+    if daily_df is None or daily_df.empty:
+        return existing_df, False
 
-    input_df = validate_columns(input_df, "camara" if input_file.startswith("camara") else "senado")
-
-    if not os.path.exists(existing_file):
-        input_df.to_csv(existing_file, index=False)
-        return
-
-    existing_df = pd.read_csv(existing_file)
-    existing_df = validate_columns(existing_df, "camara" if existing_file.startswith("camara") else "senado")
+    if existing_df is None or existing_df.empty:
+        return daily_df, True
 
     # Remove duplicates
-    existing_df = existing_df[~existing_df["id"].isin(input_df["id"])]
-    final_df = pd.concat([input_df, existing_df], ignore_index=True)
-    final_df.to_csv(existing_file, index=False)
+    existing_df = existing_df[~existing_df["id"].isin(daily_df["id"])]
+    return pd.concat([daily_df, existing_df], ignore_index=True), True
 
 
 def update_sheet(sheet, file_name, columns):
     """
-    This function gets the result CSV that was updated on the update_csv() func
+    This function gets the history CSV that was updated by sync_houses()
     and then syncs it with the Google spreadsheet.
     """
     # Read the CSV file into a DataFrame
@@ -93,6 +74,37 @@ def update_sheet(sheet, file_name, columns):
 
     # Update the sheet with the DataFrame
     set_with_dataframe(sheet, df)
+
+
+def sync_houses(sheets, current_date):
+    """
+    Update the history file and the sheet of each house.
+
+    sheets maps "camara" and "senado" to their worksheets. Every house is
+    prepared before anything is written, so a problem in one of them leaves all
+    files and sheets untouched.
+    """
+    prepared = {
+        dataset: merge_history(f"{dataset}_{current_date}.csv", f"{dataset}.csv", dataset)
+        for dataset in sheets
+    }
+
+    # Save every history before calling Google, so that an API error does not
+    # leave one house's rows of the day out of its history
+    for dataset, (history, changed) in prepared.items():
+        if changed:
+            history.to_csv(f"{dataset}.csv", index=False)
+
+    for dataset, sheet in sheets.items():
+        history, _ = prepared[dataset]
+
+        # Never clear a sheet when there are no rows to put back
+        if history is None or history.empty:
+            logger.warning(f"{dataset}: no rows to publish. The sheet was not changed.")
+            continue
+
+        update_sheet(sheet, f"{dataset}.csv", CANONICAL_COLUMNS)
+
 
 if __name__ == "__main__":
     if not GOOGLE_TOKEN:
@@ -122,8 +134,4 @@ if __name__ == "__main__":
     # Generate the current date in YMD format
     current_date = datetime.now().strftime("%Y%m%d")
 
-    update_csv(f"camara_{current_date}.csv", "camara.csv")
-    update_sheet(sheet_camara, "camara.csv", COLUMNS["camara"])
-
-    update_csv(f"senado_{current_date}.csv", "senado.csv")
-    update_sheet(sheet_senado, "senado.csv", COLUMNS["senado"])
+    sync_houses({"camara": sheet_camara, "senado": sheet_senado}, current_date)

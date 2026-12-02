@@ -21,7 +21,7 @@ Requisitos:
 - PyTorch
 - Transformers
 - Pandas
-- Arquivos CSV de entrada com coluna 'ementa' ou 'Ementa'
+- Arquivos CSV de entrada no schema canônico (df_config.CANONICAL_COLUMNS)
 
 Uso:
     python run_models.py
@@ -107,6 +107,70 @@ THEMES = {
     }
 
 
+def classify(df, dataset, tema, posicao):
+    """Add the model columns to one house's proposals.
+
+    Args:
+        df: Proposals using the canonical columns
+        dataset: "camara" or "senado"
+        tema: (model, tokenizer, class_mapping) for the theme classification
+        posicao: (model, tokenizer, class_mapping) for the position classification
+
+    Returns:
+        DataFrame with the canonical columns, in order
+    """
+    model_tema, tokenizer_tema, class_mapping_tema = tema
+    model_class, tokenizer_class, class_mapping_class = posicao
+
+    df = validate_columns(df, dataset)
+
+    # Process for `tema` columns
+    logger.info("Processing tema classification")
+    df = df.apply(lambda row: process_row_tema(row, model_tema, tokenizer_tema, class_mapping_tema, DEVICE, themes=THEMES), axis=1)
+
+    # Process for `classification` columns
+    logger.info("Processing position classification")
+    # Only the Senado's ementa is lowercased. This keeps the results the
+    # pipeline produced before both houses shared the column name.
+    df = df.apply(lambda row: process_row_posicao(row, model_class, tokenizer_class, class_mapping_class, DEVICE, lowercase=dataset == "senado"), axis=1)
+
+    # Full text classification is only available for the Camara
+    if dataset == "camara" and API_TOKEN:
+        # Process for `classification` columns
+        logger.info("Getting text from PDF")
+        # Kept outside the DataFrame: `texto` is a column with the API's value
+        full_texts = df["url_inteiro_teor"].apply(textfrompdf)
+        logger.info("Classifying full text")
+        def safe_inference(text):
+            # Check for invalid text returned by textfrompdf
+            if not text or not isinstance(text, str) or text.startswith("Failed to download") or text.startswith("An error occurred") or text.startswith("URL is empty"):
+                logger.warning(f"Skipping inference due to invalid or empty text.")
+                return None # Return None to prevent error
+
+            try:
+                for attempt in Retrying(
+                    stop=stop_after_attempt(3),
+                    wait=wait_fixed(12),
+                    retry=retry_if_exception_type(replicate.exceptions.ReplicateError)
+                ):
+                    with attempt:
+                        return inference(text, API_TOKEN, MODEL)
+            except Exception as e:
+                logger.error(f"Inference failed after all retries: {e}")
+                return None # Return None if all retries fail
+
+        df["posicao_llm"] = full_texts.apply(safe_inference)
+        logger.info("Averaging the final score")
+
+        # Convert 'posicao_llm' to numeric, coercing errors (like None) to NaN
+        df["posicao_llm"] = pd.to_numeric(df["posicao_llm"], errors='coerce')
+
+        # The mean function will now correctly ignore NaN values
+        df["classification_posicao_final"] = df[["probabilities", "posicao_llm"]].mean(axis=1)
+
+    return df
+
+
 if __name__ == "__main__":
     try:
         # Load models, tokenizers, and configurations
@@ -137,52 +201,15 @@ if __name__ == "__main__":
                 continue
 
             df = pd.read_csv(file)
-            
-            # If it is the first file, then it's "camara", else it's "senado"
-            df = validate_columns(df, "camara" if file.startswith("camara") else "senado")
 
-            # Process for `tema` columns
-            logger.info("Processing tema classification")
-            df = df.apply(lambda row: process_row_tema(row, model_tema, tokenizer_tema, class_mapping_tema, DEVICE, themes=THEMES), axis=1)
-
-            # Process for `classification` columns
-            logger.info("Processing position classification")
-            df = df.apply(lambda row: process_row_posicao(row, model_class, tokenizer_class, class_mapping_class, DEVICE), axis=1)
-
-            # Check if file startwith camara and token exists
-            if file.startswith("camara") and API_TOKEN:
-                # Process for `classification` columns
-                logger.info("Getting text from PDF")
-                df["texto"] = df["urlInteiroTeor"].apply(textfrompdf)
-                logger.info("Classifying full text")
-                def safe_inference(text):
-                    # Check for invalid text returned by textfrompdf
-                    if not text or not isinstance(text, str) or text.startswith("Failed to download") or text.startswith("An error occurred") or text.startswith("URL is empty"):
-                        logger.warning(f"Skipping inference due to invalid or empty text.")
-                        return None # Return None to prevent error
-
-                    try:
-                        for attempt in Retrying(
-                            stop=stop_after_attempt(3),
-                            wait=wait_fixed(12),
-                            retry=retry_if_exception_type(replicate.exceptions.ReplicateError)
-                        ):
-                            with attempt:
-                                return inference(text, API_TOKEN, MODEL)
-                    except Exception as e:
-                        logger.error(f"Inference failed after all retries: {e}")
-                        return None # Return None if all retries fail
-                    
-                df["posicao_llm"] = df["texto"].apply(safe_inference)
-                # Drop full text
-                df.drop(columns=["texto"], inplace=True)
-                logger.info("Averaging the final score")
-                
-                # Convert 'posicao_llm' to numeric, coercing errors (like None) to NaN
-                df["posicao_llm"] = pd.to_numeric(df["posicao_llm"], errors='coerce')
-                
-                # The mean function will now correctly ignore NaN values
-                df["classification_posicao_final"] = df[["probabilities", "posicao_llm"]].mean(axis=1)
+            # The file name says which house the data is from
+            dataset = "camara" if file.startswith("camara") else "senado"
+            df = classify(
+                df,
+                dataset,
+                (model_tema, tokenizer_tema, class_mapping_tema),
+                (model_class, tokenizer_class, class_mapping_class),
+            )
 
             # Save the updated DataFrame back to the same file
             df.to_csv(file, index=False)
